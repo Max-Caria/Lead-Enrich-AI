@@ -59,7 +59,7 @@ export async function enrichLead(lead: Lead, objective: EnrichmentObjective): Pr
 
   try {
     const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash-preview-09-2025",
+      model: "Gemini 3.1 Flash Lite Preview",
       contents: prompt,
       config: {
         tools: [{ googleSearch: {} }],
