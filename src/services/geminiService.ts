@@ -1,4 +1,4 @@
-import { GoogleGenAI, Type } from "@google/genai";
+import { GoogleGenAI, Type, ThinkingLevel } from "@google/genai";
 
 export type EnrichmentObjective = 'linkedin' | 'email' | 'sector' | 'all';
 
@@ -42,7 +42,7 @@ export async function enrichLead(lead: Lead, objective: EnrichmentObjective): Pr
   prompt += `\nObiettivo della ricerca:\n`;
   switch (objective) {
     case 'linkedin':
-      prompt += `- Trova l'URL del profilo LinkedIn personale esatto di questa persona (site:linkedin.com/in).\n- Trova il sito web ufficiale dell'azienda.\n`;
+      prompt += `- Trova l'URL del profilo LinkedIn personale esatto di questa persona (site:linkedin.com/in). VERIFICA: Assicurati che il link trovato sia un profilo LinkedIn valido e pertinente alla persona e all'azienda indicata. Se non sei sicuro al 100% della corrispondenza, non restituire un link errato, restituisci null.\n- Trova il sito web ufficiale dell'azienda.\n`;
       break;
     case 'email':
       prompt += `- Trova il sito web ufficiale dell'azienda.\n- Identifica il pattern email più probabile per l'azienda (es. nome.cognome@dominio.com) e deduci l'email della persona.\n`;
@@ -51,7 +51,7 @@ export async function enrichLead(lead: Lead, objective: EnrichmentObjective): Pr
       prompt += `- Analizza il settore dell'azienda.\n- Estrai una breve bio professionale o gli ultimi progetti dell'azienda.\n`;
       break;
     case 'all':
-      prompt += `- Trova l'URL del profilo LinkedIn personale.\n- Trova il sito web ufficiale dell'azienda.\n- Deduci l'email aziendale più probabile.\n- Fornisci una breve bio o contesto aziendale.\n`;
+      prompt += `- Trova l'URL del profilo LinkedIn personale. VERIFICA: Assicurati che il link trovato sia un profilo LinkedIn valido e pertinente alla persona e all'azienda indicata. Se non sei sicuro al 100% della corrispondenza, non restituire un link errato, restituisci null.\n- Trova il sito web ufficiale dell'azienda.\n- Deduci l'email aziendale più probabile.\n- Fornisci una breve bio o contesto aziendale.\n`;
       break;
   }
   
@@ -59,9 +59,10 @@ export async function enrichLead(lead: Lead, objective: EnrichmentObjective): Pr
 
   try {
     const response = await ai.models.generateContent({
-      model: "Gemini 3.1 Flash Lite Preview",
+      model: "gemini-3.1-pro-preview",
       contents: prompt,
       config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
         tools: [{ googleSearch: {} }],
         responseMimeType: "application/json",
         responseSchema: {
@@ -80,9 +81,57 @@ export async function enrichLead(lead: Lead, objective: EnrichmentObjective): Pr
 
     const text = response.text;
     if (!text) return {};
-    return JSON.parse(text) as EnrichedData;
+    const enrichedData = JSON.parse(text) as EnrichedData;
+
+    // Verification step for LinkedIn URL
+    if (enrichedData.linkedin && (objective === 'linkedin' || objective === 'all')) {
+      const isValid = await verifyLinkedInUrl(enrichedData.linkedin, lead);
+      if (!isValid) {
+        enrichedData.linkedin = undefined; // Rimuovi il link se non è valido o è un 404
+      }
+    }
+
+    return enrichedData;
   } catch (e) {
     console.error("Failed to enrich lead", e);
     return {};
+  }
+}
+
+async function verifyLinkedInUrl(url: string, lead: Lead): Promise<boolean> {
+  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+  
+  const prompt = `Verifica se il seguente URL di LinkedIn è valido, attivo e appartiene effettivamente a questa persona:
+URL: ${url}
+Nome: ${lead.firstName || ''} ${lead.lastName || lead.name || ''}
+Azienda: ${lead.company || 'Sconosciuta'}
+
+Usa Google Search per cercare l'URL esatto o verificare se il profilo esiste ancora e corrisponde.
+Restituisci ESCLUSIVAMENTE un oggetto JSON con un singolo campo booleano "isValid".
+Imposta "isValid" a true SOLO SE sei sicuro che l'URL esista (non sia un 404) e corrisponda alla persona indicata. Se è un 404, un link rotto, o appartiene a un'altra persona, imposta a false.`;
+
+  try {
+    const response = await ai.models.generateContent({
+      model: "gemini-3-flash-preview",
+      contents: prompt,
+      config: {
+        tools: [{ googleSearch: {} }],
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            isValid: { type: Type.BOOLEAN, description: "True se l'URL è valido e corrisponde alla persona, false altrimenti" }
+          }
+        }
+      }
+    });
+
+    const text = response.text;
+    if (!text) return false;
+    const result = JSON.parse(text);
+    return result.isValid === true;
+  } catch (e) {
+    console.error("Failed to verify LinkedIn URL", e);
+    return false;
   }
 }
