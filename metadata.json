@@ -1,0 +1,5 @@
+{
+  "name": "LeadEnrich AI",
+  "description": "Automatizza la ricerca e l'arricchimento di database di lead professionali utilizzando Google Gemini e la ricerca web in tempo reale.",
+  "requestFramePermissions": []
+}
